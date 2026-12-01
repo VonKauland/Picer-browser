@@ -80,14 +80,13 @@ class ThumbnailService(QObject):
             token.cancel()
             token.finished = True
             return token
-        cached = self.cache.peek(path, edge=edge)
-        if cached is not None:
-            QTimer.singleShot(0, lambda: self.deliver(entry, cached))
-            return token
         try:
-            key = self.cache.key(path)
+            key, cached = self.cache.lookup(path, edge=edge)
         except OSError:
             QTimer.singleShot(0, lambda: self.deliver(entry, QImage()))
+            return token
+        if cached is not None:
+            QTimer.singleShot(0, lambda: self.deliver(entry, cached))
             return token
         if key in self.running:
             self.running[key][1].append(entry)

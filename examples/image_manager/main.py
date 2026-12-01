@@ -142,6 +142,25 @@ class Plugin:
         previous = self.current
         self.current = self.context.current_path()
         if (
+            previous
+            and self.current
+            and previous.parent == self.current.parent
+            and event.reason != "indexed"
+        ):
+            # A viewer selection does not change this folder's rows or marks.
+            # Still rescan an unknown local file if a directory watch missed it.
+            if (
+                self.source_key is not None
+                and self.filters["local"]
+                and str(self.current) not in self.model.positions
+                and self.current not in self.source_paths
+            ):
+                self.source_key = None
+            if self.source_key is None and self.job is None and not self.refresh_timer.isActive():
+                self.schedule()
+            self.sync_current()
+            return
+        if (
             not previous
             or not self.current
             or previous.parent != self.current.parent
@@ -243,16 +262,22 @@ class Plugin:
                 + tr(" · {0} 张").format(len(result[1]))
             )
             self.grid.arrange()
-            row = self.model.positions.get(str(self.current))
-            if row is not None:
-                index = self.model.index(row)
-                self.grid.setCurrentIndex(index)
-                self.grid.scrollTo(index)
-            self.queue_load()
+            self.sync_current()
             if self.popup:
                 self.popup.refresh_counts()
 
         self.job = self.context.run_task(work, done, image_bound=False)
+
+    def sync_current(self):
+        row = self.model.positions.get(str(self.current))
+        if row is not None:
+            index = self.model.index(row)
+            self.grid.setCurrentIndex(index)
+            self.grid.scrollTo(index)
+        else:
+            self.grid.selectionModel().clear()
+        self.grid.viewport().update()
+        self.queue_load()
 
     def queue_load(self):
         if self.active and not self.load_timer.isActive():
