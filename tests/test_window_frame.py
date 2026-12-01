@@ -203,3 +203,29 @@ def test_reveal_strip_takes_priority_over_resize_band(qtbot, tmp_path):
     qtbot.mouseMove(controller.strip, QPoint(2, 40))
     qtbot.waitUntil(lambda: controller.popup is not None, timeout=1500)
     host.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native rounded corners require Windows 11")
+def test_windows_native_corner_policy_tracks_window_state(window, qtbot):
+    if sys.getwindowsversion().build < 22000:
+        pytest.skip("Windows 10 has no DWM corner preference")
+    frame = window.window_frame
+    get_attribute = frame.dwm.DwmGetWindowAttribute
+    get_attribute.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    get_attribute.restype = ctypes.c_int32
+
+    def preference():
+        value = ctypes.c_uint32()
+        assert get_attribute(int(window.winId()), 33, ctypes.byref(value), 4) == 0
+        return value.value
+
+    qtbot.waitUntil(lambda: preference() == 2)
+    assert window.mask().isEmpty()  # Keep smooth system composition and native sizing.
+    window.title_bar.control_buttons["maximize"].click()
+    qtbot.waitUntil(lambda: window.isMaximized() and preference() == 1)
+    window.title_bar.control_buttons["maximize"].click()
+    qtbot.waitUntil(lambda: not window.isMaximized() and preference() == 2)
+    window.enter_fullscreen()
+    qtbot.waitUntil(lambda: preference() == 1)
+    window.toggle_fullscreen()
+    qtbot.waitUntil(lambda: preference() == 2)

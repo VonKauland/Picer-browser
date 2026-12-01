@@ -152,7 +152,17 @@ class WindowFrame(QObject):
         self.native_callback = None
         self.handles = {edges: ResizeHandle(host, edges) for edges in CURSORS}
         self.user32 = None
+        self.dwm = None
+        self.corner_state = None
         if sys.platform == "win32":
+            self.dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+            self.dwm.DwmSetWindowAttribute.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+            ]
+            self.dwm.DwmSetWindowAttribute.restype = ctypes.c_int32
             self.user32 = ctypes.WinDLL("user32", use_last_error=True)
             for name, result, args in (
                 ("GetWindowLongW", ctypes.c_int32, [ctypes.c_void_p, ctypes.c_int32]),
@@ -252,6 +262,7 @@ class WindowFrame(QObject):
     def sync(self):
         host = self.host
         normal = not host.isMaximized() and not host.isFullScreen()
+        self.sync_corners(normal)
         w, h, b, c = host.width(), host.height(), 6, 12
         rectangles = {
             10: (0, c, b, max(0, h - 2 * c)),
@@ -288,6 +299,20 @@ class WindowFrame(QObject):
             if style != old:
                 self.user32.SetWindowLongW(hwnd, -16, style)
                 self.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0027)
+
+    def sync_corners(self, normal):
+        if self.closed or not self.dwm or not self.host.isVisible():
+            return
+        hwnd = int(self.host.winId())
+        state = hwnd, normal
+        if state == self.corner_state:
+            return
+        # Windows 11 composites smooth native corners without a binary QWidget
+        # mask or a layered window, preserving sizing, Aero Snap and caption drag.
+        # Older Windows versions reject this optional attribute harmlessly.
+        preference = ctypes.c_uint32(2 if normal else 1)  # ROUND / DONOTROUND
+        self.dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(preference), 4)
+        self.corner_state = state
 
     def edge_controls(self):
         collection = getattr(self.host, "panel_hovers", None)
