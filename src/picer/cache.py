@@ -62,16 +62,20 @@ class ThumbnailCache:
     def peek(self, path, *, edge=128):
         """Memory lookup never waits for PNG encoding, disk pruning or deletion."""
         try:
-            key = self.key(path)
+            return self.lookup(path, edge=edge)[1]
         except OSError:
             return None
+
+    def lookup(self, path, *, edge=128):
+        """Return one file-version key and its memory pixels for request coalescing."""
+        key = self.key(path)
         with self._lock:
             image = self.memory.get(key)
             if image is None:
-                return None
+                return key, None
             self.memory.move_to_end(key)
             image = QImage(image)
-        return self.scale(image, edge)
+        return key, self.scale(image, edge)
 
     def offer(self, path, image):
         """Host-only memory warmup before image events; persistence stays asynchronous."""

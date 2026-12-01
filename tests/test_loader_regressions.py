@@ -11,6 +11,36 @@ from picer.imaging import read_image
 from picer.window import MainWindow
 
 
+def test_unoriented_viewer_does_not_prepare_discarded_shared_thumbnail(host):
+    class ViewerPixels:
+        def scaled(self, *args):
+            pytest.fail("The unoriented viewer must not scale pixels for the oriented cache")
+
+    host.loader.options = False
+    host.loader.store_thumbnail(None, ViewerPixels())
+    assert host.loader.pending_thumbnail is None
+    assert not host.loader.thumbnail_timer.isActive()
+
+
+def test_cached_viewer_thumbnail_stays_with_its_file_when_plugin_opens_another_image(
+    host, tmp_path
+):
+    first, second = tmp_path / "red.png", tmp_path / "blue.png"
+    Image.new("RGB", (80, 60), "red").save(first)
+    Image.new("RGB", (80, 60), "blue").save(second)
+    host.loader.remember(host.loader.key(first, 0), read_image(first))
+
+    def open_next(event):
+        if event.path == first:
+            host.open_image(second)
+
+    host.plugins.records["example.files"].context.subscribe("image.opened", open_next)
+    assert host.open_image(first)
+    assert host.current_path == second
+    assert host.thumbnail_cache.peek(first).pixelColor(0, 0).red() == 255
+    assert host.thumbnail_cache.peek(second).pixelColor(0, 0).blue() == 255
+
+
 @pytest.fixture
 def host(qtbot, tmp_path):
     window = MainWindow(plugin_root=tmp_path / "state")

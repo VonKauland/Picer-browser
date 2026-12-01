@@ -2,7 +2,7 @@
 
 import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPersistentModelIndex, QPoint, Qt
 from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from picer.annotations import AnnotationStore
@@ -54,6 +54,71 @@ def enable(host, qtbot):
     panel = window.plugins.records["example.images"].instance
     qtbot.waitUntil(lambda: panel.model.rowCount() == 8, timeout=5000)
     return window, folder, panel
+
+
+def test_same_folder_navigation_preserves_rows_and_filtered_out_selection(host, qtbot, monkeypatch):
+    window, folder, panel = enable(host, qtbot)
+    qtbot.waitUntil(lambda: panel.job is None and not panel.refresh_timer.isActive())
+    original = QPersistentModelIndex(panel.model.index(0))
+
+    def unexpected_snapshot():
+        pytest.fail("Changing only the viewed image must reuse the existing marks and rows")
+
+    monkeypatch.setattr(panel.context, "image_annotations", unexpected_snapshot)
+    window.open_image(folder / "1.png")
+    assert original.isValid() and panel.model.rowCount() == 8
+    assert panel.grid.currentIndex().row() == panel.model.positions[str(folder / "1.png")]
+    assert not panel.refresh_timer.isActive()
+    monkeypatch.undo()
+    panel.search.setText("2")
+    qtbot.waitUntil(lambda: panel.model.paths == [folder / "2.png"])
+    window.open_image(folder / "0.png")
+    assert not panel.grid.currentIndex().isValid()
+    assert panel.model.paths == [folder / "2.png"] and not panel.refresh_timer.isActive()
+
+
+def test_same_folder_open_finds_new_image_when_directory_watches_are_unavailable(host, qtbot):
+    window, folder, panel = enable(host, qtbot)
+    qtbot.waitUntil(lambda: panel.job is None and not panel.refresh_timer.isActive())
+    for watcher in (panel.watcher, window.loader.watcher):
+        if watcher.directories():
+            watcher.removePaths(watcher.directories())
+    added = folder / "new.png"
+    Image.new("RGB", (40, 30), "red").save(added)
+    assert window.open_image(added)
+    qtbot.waitUntil(lambda: added in panel.model.paths)
+    assert len(panel.model.paths) == 9
+    assert panel.grid.currentIndex().row() == panel.model.positions[str(added)]
+
+
+def test_same_folder_navigation_keeps_pending_filter_result_valid(host, qtbot, monkeypatch):
+    from threading import Event
+
+    window, folder, panel = enable(host, qtbot)
+    qtbot.waitUntil(lambda: panel.job is None and not panel.refresh_timer.isActive())
+    entered, release = Event(), Event()
+    run_task = panel.context.run_task
+    calls = []
+
+    def blocked(work, callback, **kwargs):
+        calls.append(True)
+
+        def wait(token):
+            entered.set()
+            assert release.wait(5)
+            return work(token)
+
+        return run_task(wait, callback, **kwargs)
+
+    monkeypatch.setattr(panel.context, "run_task", blocked)
+    panel.search.setText("1")
+    try:
+        qtbot.waitUntil(entered.is_set)
+        window.open_image(folder / "1.png")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: panel.job is None and panel.model.paths == [folder / "1.png"])
+    assert calls == [True] and panel.grid.currentIndex().row() == 0
 
 
 def test_default_off_right_only_images_and_visible_shared_thumbnails(host, qtbot):

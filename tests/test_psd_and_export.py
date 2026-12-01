@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QTabBar
 
 from picer.imaging import read_image, supported_suffixes
 from picer.metadata import inspect_image
-from picer.panels import PANEL_BOTTOM_GAP
+from picer.panels import PANEL_BOTTOM_GAP, PANEL_SIDE_GAP
 from picer.plugins.tasks import TaskCancelled, TaskToken
 from picer.smoke_samples import make_psd
 from picer.window import MainWindow
@@ -70,10 +70,22 @@ def test_uniform_gap_with_stacks_and_autohide(host, qtbot, state):
         controller.dock.raise_()
         qtbot.wait(20)
         assert host.height() - 1 - controller.dock.geometry().bottom() == PANEL_BOTTOM_GAP
+        geometry = controller.dock.geometry()
+        assert (
+            geometry.left()
+            if controller.area == Qt.DockWidgetArea.LeftDockWidgetArea
+            else host.width() - 1 - geometry.right()
+        ) == PANEL_SIDE_GAP
         controller.dock.close()
         controller.reveal()
         qtbot.waitUntil(lambda controller=controller: controller.progress == 1)
         assert host.height() - 1 - controller.popup.geometry().bottom() == PANEL_BOTTOM_GAP
+        geometry = controller.popup.geometry()
+        assert (
+            geometry.left()
+            if controller.area == Qt.DockWidgetArea.LeftDockWidgetArea
+            else host.width() - 1 - geometry.right()
+        ) == PANEL_SIDE_GAP
         controller.pin()
     progress = controllers["example.progress"]
     progress.pin()

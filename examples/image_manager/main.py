@@ -4,7 +4,7 @@ import os
 from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QPoint, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -141,6 +141,28 @@ class Plugin:
     def on_image(self, event):
         previous = self.current
         self.current = self.context.current_path()
+        if not previous or not self.current or previous.parent != self.current.parent:
+            self.grid.clearSelection()
+            self.grid.selectionModel().clearCurrentIndex()
+        if (
+            previous
+            and self.current
+            and previous.parent == self.current.parent
+            and event.reason != "indexed"
+        ):
+            # A viewer selection does not change this folder's rows or marks.
+            # Still rescan an unknown local file if a directory watch missed it.
+            if (
+                self.source_key is not None
+                and self.filters["local"]
+                and str(self.current) not in self.model.positions
+                and self.current not in self.source_paths
+            ):
+                self.source_key = None
+            if self.source_key is None and self.job is None and not self.refresh_timer.isActive():
+                self.schedule()
+            self.sync_current()
+            return
         if (
             not previous
             or not self.current
@@ -237,22 +259,47 @@ class Plugin:
                 return
             self.source_key, self.source_paths = source_key, result[0]
             self.count_paths[local] = result[0]
-            self.model.replace(result[1])
+            selected = {
+                self.model.paths[index.row()] for index in self.grid.selectionModel().selectedRows()
+            }
+            current_index = self.grid.currentIndex()
+            focused = self.model.paths[current_index.row()] if current_index.isValid() else None
+            if self.model.paths != result[1]:
+                self.model.replace(result[1])
+                selection = self.grid.selectionModel()
+                for path in selected:
+                    position = self.model.positions.get(str(path))
+                    if position is not None:
+                        selection.select(self.model.index(position), selection.SelectionFlag.Select)
+                position = self.model.positions.get(str(focused))
+                if position is not None:
+                    selection.setCurrentIndex(
+                        self.model.index(position), selection.SelectionFlag.NoUpdate
+                    )
             self.count.setText(
                 (tr("当前文件夹") if local else tr("本设备已标记"))
                 + tr(" · {0} 张").format(len(result[1]))
             )
             self.grid.arrange()
-            row = self.model.positions.get(str(self.current))
-            if row is not None:
-                index = self.model.index(row)
-                self.grid.setCurrentIndex(index)
-                self.grid.scrollTo(index)
-            self.queue_load()
+            self.sync_current(preserve_selection=len(selected) > 1)
             if self.popup:
                 self.popup.refresh_counts()
 
         self.job = self.context.run_task(work, done, image_bound=False)
+
+    def sync_current(self, *, preserve_selection=None):
+        if preserve_selection is None:
+            preserve_selection = len(self.grid.selectionModel().selectedRows()) > 1
+        row = self.model.positions.get(str(self.current))
+        if not preserve_selection:
+            if row is not None:
+                index = self.model.index(row)
+                self.grid.setCurrentIndex(index)
+                self.grid.scrollTo(index)
+            else:
+                self.grid.selectionModel().clear()
+        self.grid.viewport().update()
+        self.queue_load()
 
     def queue_load(self):
         if self.active and not self.load_timer.isActive():
@@ -300,6 +347,12 @@ class Plugin:
         self.queue_load()
 
     def open_index(self, index):
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.keyboardModifiers() & (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ):
+            return
         if index.isValid() and self.model.paths[index.row()] != self.current:
             if not self.context.open_image(self.model.paths[index.row()]):
                 self.context.notify(tr("无法打开这张图片"))

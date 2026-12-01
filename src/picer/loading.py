@@ -334,7 +334,15 @@ class ImageLoader(QObject):
             self.remember(full_key, full)
             self.folder_candidates.clear()
             self.host.present_image(path, full, paths=paths)
-            self.store_thumbnail(path, full)
+            # present_image already prepared the original thumbnail. Plugin
+            # callbacks may open another file during presentation, so only reuse
+            # it when this request still owns the displayed image.
+            thumbnail = (
+                self.host.current_thumbnail
+                if generation == self.generation and self.host.current_path == path
+                else None
+            )
+            self.store_thumbnail(path, full, thumbnail=thumbnail)
             self.prefetch_timer.start()
             return True
         if preview is not None:
@@ -399,15 +407,16 @@ class ImageLoader(QObject):
         self.submit("preview", work, finish, foreground=True)
         return True
 
-    def store_thumbnail(self, path, image):
-        thumbnail = image.scaled(
-            min(256, image.width()),
-            min(256, image.height()),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+    def store_thumbnail(self, path, image, *, thumbnail=None):
         if not self.options:
             return  # Shared thumbnails always use EXIF orientation.
+        if thumbnail is None:
+            thumbnail = image.scaled(
+                min(256, image.width()),
+                min(256, image.height()),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         self.host.thumbnail_cache.offer(path, thumbnail)
         self.pending_thumbnail = (path, thumbnail)
         self.thumbnail_timer.start()

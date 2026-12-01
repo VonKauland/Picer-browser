@@ -51,6 +51,7 @@ DOCK_AREAS = {
     "bottom": Qt.DockWidgetArea.BottomDockWidgetArea,
 }
 PANEL_BOTTOM_GAP = 8
+PANEL_SIDE_GAP = 6
 
 
 def saved_layout(manager, plugin_id):
@@ -886,7 +887,10 @@ class HiddenPanel(QObject):
         position = viewport.mapTo(self.host, QPoint())
         canvas = QRect(position, viewport.size())
         host = self.host.rect().adjusted(
-            12, max(self.host.title_bar.height() + 10, canvas.top()), -12, -12
+            PANEL_SIDE_GAP,
+            max(self.host.title_bar.height() + 10, canvas.top()),
+            -PANEL_SIDE_GAP,
+            -PANEL_BOTTOM_GAP,
         )
         host.setBottom(self.host.height() - 1 - PANEL_BOTTOM_GAP)
         width = min(max(self.last_size.width(), 240), host.width())
