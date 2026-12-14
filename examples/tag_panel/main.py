@@ -102,7 +102,6 @@ class Plugin(QObject):
         self.panel = QWidget()
         self.setParent(self.panel)
         self.panel.setMinimumWidth(230)
-        self.panel.installEventFilter(self)
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(12, 12, 12, 10)
         layout.setSpacing(9)
@@ -122,7 +121,8 @@ class Plugin(QObject):
         layout.addLayout(row)
         row = QHBoxLayout()
         self.target_name = QLabel()
-        self.target_name.setWordWrap(True)
+        self.target_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.target_name.setMinimumWidth(1)
         row.addWidget(self.target_name, 1)
         self.choose_folder = QPushButton()
         self.choose_folder.setIcon(ui_icon("folder"))
@@ -134,8 +134,8 @@ class Plugin(QObject):
         row.addWidget(self.choose_folder)
         layout.addLayout(row)
         self.target_path = QLabel()
-        self.target_path.setWordWrap(True)
-        self.target_path.setMaximumHeight(40)
+        self.target_path.setTextFormat(Qt.TextFormat.PlainText)
+        self.target_path.setMinimumWidth(1)
         self.target_path.setObjectName("muted")
         layout.addWidget(self.target_path)
         row = QHBoxLayout()
@@ -194,6 +194,7 @@ class Plugin(QObject):
         self.library.visibilityRequested.connect(self.toggle_visibility)
         self.library.editRequested.connect(self.tag_menu)
         drawer.addWidget(self.library, 1)
+        drawer.addSpacing(4)
         self.empty = QLabel(tr("尚无标签"))
         drawer.addWidget(self.empty)
         row = QHBoxLayout()
@@ -224,13 +225,19 @@ class Plugin(QObject):
         context.subscribe("image.opened", self.on_image)
         context.subscribe("appearance.changed", self.appearance)
         self.appearance({})
+        self.panel.installEventFilter(self)
+        self.target_name.installEventFilter(self)
+        self.target_path.installEventFilter(self)
+        self._library_state = None
         self.render()
         self.library_button.setChecked(context.get_setting("library_open", False) is True)
 
     # QWidget event filters need QObject ownership for automatic disconnection.
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+        if obj is self.panel and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self.position_drawer()
+        elif event.type() == QEvent.Type.Resize and obj in (self.target_name, self.target_path):
+            self.elide_target(obj)
         return False
 
     def operation(self, callback):
@@ -266,19 +273,30 @@ class Plugin(QObject):
 
     def render(self):
         path, kind = self.target()
-        self.target_name.setText(path.name if path else tr("打开图片或选择文件夹"))
-        self.target_path.setText(str(path.parent) if path else "")
         self.target_name.setToolTip(str(path or ""))
+        self.target_path.setToolTip(str(path.parent) if path else "")
+        self.target_name.setProperty("fullText", path.name if path else tr("打开图片或选择文件夹"))
+        self.target_path.setProperty("fullText", self.target_path.toolTip())
+        self.elide_target(self.target_name)
+        self.elide_target(self.target_path)
         self.choose_folder.setVisible(kind == "folder")
         self.add.setEnabled(path is not None)
         self.chips.clear()
         assigned = self.store.assigned(path, kind) if path else set()
-        for tag in self.store.tags():
+        tags = self.store.tags()
+        for tag in tags:
             if tag["id"] in assigned and (tag["visible"] or self.show_hidden.isChecked()):
                 self.add_item(self.chips, tag)
         self.count.setText(str(self.chips.count()))
         self.chips.fit_height()
-        self.render_library()
+        self.render_library(tags=tags)
+
+    @staticmethod
+    def elide_target(label):
+        text = label.property("fullText") or ""
+        label.setText(
+            label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, label.width())
+        )
 
     @staticmethod
     def add_item(view, tag):
@@ -292,13 +310,21 @@ class Plugin(QObject):
         view.addItem(item)
         return item
 
-    def render_library(self):
+    def render_library(self, *, tags=None):
+        if tags is None:
+            tags = self.store.tags()
+        arrow = "▾" if self.library_button.isChecked() else "▴"
+        self.library_button.setText(f"{arrow}  {tr('标签库')}    {len(tags)}")
+        query = self.search.text().strip().casefold()
+        state = (tags, query, self.show_hidden.isChecked())
+        if state == self._library_state:
+            self.position_drawer()
+            return
+        self._library_state = state
         wanted = self.selected_tag
         self.library.blockSignals(True)
         self.library.clear()
         selected = None
-        query = self.search.text().strip().casefold()
-        tags = self.store.tags()
         for tag in tags:
             if (tag["visible"] or self.show_hidden.isChecked()) and query in tag["name"].casefold():
                 item = self.add_item(self.library, tag)
@@ -308,8 +334,6 @@ class Plugin(QObject):
         self.library.setCurrentItem(selected or self.library.item(0))
         self.library_current(self.library.currentItem(), None)
         self.empty.setVisible(self.library.count() == 0)
-        arrow = "▾" if self.library_button.isChecked() else "▴"
-        self.library_button.setText(f"{arrow}  {tr('标签库')}    {len(tags)}")
         self.position_drawer()
 
     def library_current(self, current, previous):
@@ -426,3 +450,6 @@ class Plugin(QObject):
         self.active = False
         self.drawer.hide()
         self.panel.removeEventFilter(self)
+        self.target_name.removeEventFilter(self)
+        self.target_path.removeEventFilter(self)
+        self._library_state = None

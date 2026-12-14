@@ -382,8 +382,11 @@ class MainWindow(QMainWindow):
             self.loader.formats_changed()
         self.view.zoom_step = self.app_preferences["zoom_step"]
         self.view.double_click = self.app_preferences["double_click"]
-        self.thumbnail_cache.byte_limit = self.app_preferences["cache_mb"] * 1048576
-        self.thumbnails.trim()
+        budget = self.app_preferences["cache_mb"] * 1048576
+        if getattr(self, "_applied_cache_budget", None) != budget:
+            self.thumbnail_cache.byte_limit = budget
+            self.thumbnails.trim()
+            self._applied_cache_budget = budget
         self.apply_host_style()
         self.restore_shortcuts(self.plugins.preferences["ui"].get("shortcuts", {}))
         if hasattr(self, "inputs"):

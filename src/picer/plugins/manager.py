@@ -152,6 +152,8 @@ class PluginManager(QObject):
             self._restore_startup_plugins()
         finally:
             self._restoring_startup = False
+        # Refresh menus, input bindings and docks once the catalog is complete.
+        self.changed.emit()
 
     def _restore_startup_plugins(self):
         load_external, load_examples = self._startup_options
@@ -253,8 +255,10 @@ class PluginManager(QObject):
             self._save()
             self.changed.emit()
             raise PluginError(str(error)) from error
-        self._save()
-        self.changed.emit()
+        # Startup persists all restored states together after the activation loop.
+        if not self._restoring_startup:
+            self._save()
+            self.changed.emit()
 
         if (
             not self._restoring_startup
@@ -956,8 +960,8 @@ class PluginManager(QObject):
             self.records[manifest.id] = record
             self.preferences["enabled"][manifest.id] = False
             self._save()
-            self.changed.emit()
             if not self._restoring_startup:
+                self.changed.emit()
                 self.host.notify(
                     tr("{0}已安装").format(plugin_text(self, manifest.id, manifest.name))
                 )

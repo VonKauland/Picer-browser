@@ -147,7 +147,7 @@ class GlassBackdrop(QObject):
                 "RGBA", (small.width(), small.height()), bytes(small.bits())
             )
             # Neutral luminance preserves actual frosted detail without coloring the UI.
-            blurred = pixels.convert("L").convert("RGBA").filter(ImageFilter.GaussianBlur(7))
+            blurred = pixels.convert("L").filter(ImageFilter.GaussianBlur(7)).convert("RGBA")
             self.image = (
                 QImage(
                     blurred.tobytes(), blurred.width, blurred.height, QImage.Format.Format_RGBA8888
@@ -162,7 +162,8 @@ class GlassBackdrop(QObject):
             self.captured_signature = self.signature()
             for surface in tuple(self.surfaces):
                 try:
-                    surface.update()
+                    if surface.isVisible() and surface.render_backdrop and surface.uses_glass():
+                        surface.update()
                 except RuntimeError:
                     pass
         finally:
@@ -975,7 +976,10 @@ class HiddenPanel(QObject):
         self.popup.setMask(QRegion(shape.toFillPolygon().toPolygon()))
         self.popup.update()
         if self.dock.property("progressPanel"):
-            self.collection.layout_strips()
+            # Only the ring follows this animation. A full layout would also
+            # re-enter animate() via layout_progress and rebuild the side tabs.
+            self.strip.setGeometry(self.collection.progress_ring_rect(self))
+            self.strip.raise_()
 
     def schedule_collapse(self):
         if self.popup and self.expanding and not self.moving:

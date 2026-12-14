@@ -1,7 +1,7 @@
 """Shared, static desktop controls and monochrome icons for the charcoal UI."""
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPixmapCache
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -96,6 +96,11 @@ ICON_PATHS = {
 
 def ui_icon(name, color="#F3F3F0"):
     """Icons supplied to examples keep their color independently of host skins."""
+    # Qt owns eviction and GUI lifetime. Return independent icons to callers.
+    key = f"picer.ui/{name}/{color}"
+    cached = QPixmapCache.find(key)
+    if cached is not None:
+        return QIcon(cached)
     paths = ICON_PATHS.get(name, ICON_PATHS["photo"])
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
@@ -107,6 +112,7 @@ def ui_icon(name, color="#F3F3F0"):
     painter = QPainter(pixmap)
     QSvgRenderer(QByteArray(svg.encode())).render(painter)
     painter.end()
+    QPixmapCache.insert(key, pixmap)
     return QIcon(pixmap)
 
 

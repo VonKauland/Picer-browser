@@ -155,3 +155,34 @@ def test_library_clicks_assign_remove_hide_and_change_the_selected_color(host, q
     assert all(not button.isEnabled() for button in panel.color_buttons)
     panel.show_hidden.setChecked(True)
     assert panel.library.count() == 1 and panel.selected_tag == first
+
+
+def test_navigation_preserves_library_scroll_and_refreshes_external_edits(host, qtbot):
+    from PySide6.QtCore import QPersistentModelIndex
+
+    panel = enable(host)
+    for number in range(24):
+        panel.store.save(f"Trip {number:02}", "#488FFF")
+    panel.library_button.setChecked(True)
+    panel.dock.raise_()
+    qtbot.waitUntil(panel.library.isVisible)
+    panel.library.setCurrentRow(20)
+    panel.library.scrollToItem(panel.library.item(20))
+    selected = QPersistentModelIndex(panel.library.currentIndex())
+    scroll = panel.library.verticalScrollBar().value()
+    other = host.current_path.with_name("long-name-" * 12 + ".png")
+    Image.new("RGB", (30, 20)).save(other)
+    host.open_image(other)
+    qtbot.waitUntil(lambda: panel.target_name.toolTip() == str(other))
+    assert selected.isValid() and panel.library.currentIndex() == selected
+    assert panel.library.verticalScrollBar().value() == scroll
+    assert panel.target_name.text().endswith(".png")
+    assert panel.target_name.fontMetrics().horizontalAdvance(panel.target_name.text()) <= (
+        panel.target_name.width()
+    )
+    external = TagStore(panel.store.path)
+    new_id = external.save("Added elsewhere", "#488FFF")
+    external.assign(other, "image", new_id, True)
+    panel.render()
+    assert panel.library.count() == 25
+    assert panel.chips.item(0).text() == "Added elsewhere"
